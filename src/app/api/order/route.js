@@ -28,25 +28,54 @@ const getMailConfig = () => {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { 
-      customerName, 
-      customerEmail, 
-      items, 
-      subtotal, 
-      standTotal, 
-      total, 
-      shippingAddress,
-      orderNumber,
-      currency = { symbol: 'Rs', code: 'PKR' } // Default to PKR
-    } = body;
+    const { orderNumber, currency = { symbol: 'Rs', code: 'PKR' } } = body;
 
-    // Validate required fields
-    if (!customerName || !customerEmail || !items || items.length === 0) {
+    // Re-check everything on the server: the browser checks can be bypassed.
+    const text = (value, max) => String(value ?? '').trim().slice(0, max);
+    const customerName = text(body.customerName, 100);
+    const customerEmail = text(body.customerEmail, 254);
+    const shippingAddress = {
+      name: text(body.shippingAddress?.name, 100) || customerName,
+      phone: text(body.shippingAddress?.phone || body.phone, 30),
+      address: text(body.shippingAddress?.address, 200),
+      city: text(body.shippingAddress?.city, 80),
+      postalCode: text(body.shippingAddress?.postalCode || body.shippingAddress?.postcode, 12),
+      country: text(body.shippingAddress?.country, 60),
+    };
+
+    const phoneDigits = shippingAddress.phone.replace(/\D/g, '');
+    const problems = [];
+    if (customerName.length < 2) problems.push('name');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(customerEmail)) problems.push('email');
+    if (phoneDigits.length < 10 || phoneDigits.length > 15) problems.push('phone');
+    if (shippingAddress.address.length < 8) problems.push('address');
+    if (shippingAddress.city.length < 2) problems.push('city');
+    if (shippingAddress.postalCode.length < 3) problems.push('postal code');
+    if (!shippingAddress.country) problems.push('country');
+
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+    const items = rawItems.map((item) => ({
+      name: text(item?.name, 120),
+      price: Number(item?.price),
+      quantity: Number(item?.quantity),
+    }));
+    const itemsValid =
+      items.length > 0 &&
+      items.every((i) => i.name && Number.isFinite(i.price) && i.price >= 0 && Number.isInteger(i.quantity) && i.quantity >= 1 && i.quantity <= 100);
+    if (!itemsValid) problems.push('items');
+
+    if (problems.length > 0) {
       return NextResponse.json(
-        { error: 'Missing required fields' },
+        { error: 'Missing or invalid order details', fields: problems },
         { status: 400 }
       );
     }
+
+    // Totals come from the items so the emails always add up
+    const total = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+    const subtotal = total;
+    const standTotal = 0;
+    const paymentMethod = 'Cash on Delivery (COD)';
 
     const orderDate = new Date().toLocaleDateString('en-PK', {
       year: 'numeric',
@@ -54,7 +83,7 @@ export async function POST(request) {
       day: 'numeric'
     });
 
-    const orderNum = orderNumber || `AZS-${Date.now()}`;
+    const orderNum = /^AZS-\d{6,}$/.test(String(orderNumber || '')) ? orderNumber : `AZS-${Date.now()}`;
 
     // Generate email HTML
     const customerEmailHtml = generateOrderConfirmationEmail({
@@ -63,11 +92,11 @@ export async function POST(request) {
       orderNumber: orderNum,
       orderDate,
       items,
-      subtotal: subtotal || 0,
-      standTotal: standTotal || 0,
-      total: total || 0,
+      subtotal,
+      standTotal,
+      total,
       shippingAddress,
-      currency: currency,
+      currency,
     });
 
     const adminEmailHtml = generateOrderReceivedEmail({
@@ -76,8 +105,12 @@ export async function POST(request) {
       orderNumber: orderNum,
       orderDate,
       items,
-      total: total || 0,
-      currency: currency,
+      subtotal,
+      standTotal,
+      total,
+      shippingAddress,
+      paymentMethod,
+      currency,
     });
 
     const mail = getMailConfig();
@@ -93,7 +126,7 @@ export async function POST(request) {
       from: mail.from,
       to: mail.adminEmail,
       replyTo: customerEmail,
-      subject: `New Order Received #${orderNum} - AZ Sports`,
+      subject: `New Order #${orderNum} - ${customerName} (${shippingAddress.city}) - ${currency?.symbol || 'Rs'} ${total.toLocaleString()}`,
       html: adminEmailHtml,
     });
 

@@ -20,6 +20,7 @@ const CheckoutPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [orderNumber, setOrderNumber] = useState('');
   const [placedTotal, setPlacedTotal] = useState(0);
+  const [formErrors, setFormErrors] = useState({});
   const [customerEmailSent, setCustomerEmailSent] = useState(true);
   const [formData, setFormData] = useState({
     firstName: '',
@@ -35,13 +36,39 @@ const CheckoutPage = () => {
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
+    setFormErrors(prev => (prev[name] ? { ...prev, [name]: undefined } : prev));
+  };
+
+  const validateForm = () => {
+    const errors = {};
+    const clean = (value) => value.trim();
+
+    if (clean(formData.firstName).length < 2) errors.firstName = 'Enter your first name';
+    if (clean(formData.lastName).length < 1) errors.lastName = 'Enter your last name';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean(formData.email))) errors.email = 'Enter a valid email address';
+
+    const phoneDigits = formData.phone.replace(/\D/g, '');
+    if (!/^[+\d][\d\s()-]*$/.test(clean(formData.phone)) || phoneDigits.length < 10 || phoneDigits.length > 15) {
+      errors.phone = 'Enter a valid phone number with at least 10 digits, e.g. 0300 1234567';
+    }
+
+    if (clean(formData.address).length < 8) errors.address = 'Enter your full street address (house, street, area)';
+    if (clean(formData.city).length < 2) errors.city = 'Enter your city';
+    if (!/^[A-Za-z0-9][A-Za-z0-9\s-]{2,9}$/.test(clean(formData.postcode))) errors.postcode = 'Enter a valid postal code';
+
+    return errors;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    // Validate required fields
-    if (!formData.firstName || !formData.lastName || !formData.email || !formData.address) {
-      alert('Please fill in all required fields');
+
+    const errors = validateForm();
+    setFormErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      // Bring the first problem into view so the customer can fix it
+      const firstField = document.querySelector(`#checkout-form [name="${Object.keys(errors)[0]}"]`);
+      firstField?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      firstField?.focus();
       return;
     }
 
@@ -49,15 +76,22 @@ const CheckoutPage = () => {
     setIsLoading(true);
 
     try {
-      // Prepare order data
+      const firstName = formData.firstName.trim();
+      const lastName = formData.lastName.trim();
+      const phone = formData.phone.trim();
+      const fullName = `${firstName} ${lastName}`;
+
+      // Prepare complete order data
       const orderData = {
-        customerName: `${formData.firstName} ${formData.lastName}`,
-        customerEmail: formData.email,
-        phone: formData.phone,
+        customerName: fullName,
+        customerEmail: formData.email.trim(),
+        phone,
         shippingAddress: {
-          address: formData.address,
-          city: formData.city,
-          postcode: formData.postcode,
+          name: fullName,
+          phone,
+          address: formData.address.trim(),
+          city: formData.city.trim(),
+          postalCode: formData.postcode.trim(),
           country: formData.country,
         },
         items: cartItems.map(item => ({
@@ -67,6 +101,7 @@ const CheckoutPage = () => {
         })),
         subtotal: totalPrice,
         total: totalPrice,
+        paymentMethod: 'Cash on Delivery (COD)',
         currency: currency, // Include currency info
       };
 
@@ -234,6 +269,17 @@ const CheckoutPage = () => {
             <div className="lg:col-span-7 xl:col-span-8">
               <form id="checkout-form" onSubmit={handleSubmit} className="space-y-6 md:space-y-8">
                 
+                {Object.values(formErrors).some(Boolean) && (
+                  <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-4 text-sm">
+                    <p className="font-bold mb-1">Please fix the following before placing your order:</p>
+                    <ul className="list-disc list-inside space-y-0.5">
+                      {Object.values(formErrors).filter(Boolean).map((message) => (
+                        <li key={message}>{message}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* 1. Shipping Information */}
                 <div className="bg-white border border-slate-200 rounded-lg p-6 md:p-8">
                   <h2 className="text-sm md:text-base font-black text-slate-900 mb-6 flex items-center gap-3">
@@ -248,6 +294,7 @@ const CheckoutPage = () => {
                       <input
                         type="text"
                         name="firstName"
+                      aria-invalid={!!formErrors.firstName}
                         placeholder="First Name *"
                         value={formData.firstName}
                         onChange={handleChange}
@@ -257,6 +304,7 @@ const CheckoutPage = () => {
                       <input
                         type="text"
                         name="lastName"
+                      aria-invalid={!!formErrors.lastName}
                         placeholder="Last Name *"
                         value={formData.lastName}
                         onChange={handleChange}
@@ -268,6 +316,7 @@ const CheckoutPage = () => {
                     <input
                       type="email"
                       name="email"
+                      aria-invalid={!!formErrors.email}
                       placeholder="Email Address *"
                       value={formData.email}
                       onChange={handleChange}
@@ -278,7 +327,10 @@ const CheckoutPage = () => {
                     <input
                       type="tel"
                       name="phone"
-                      placeholder="Phone Number (Optional)"
+                      aria-invalid={!!formErrors.phone}
+                      autoComplete="tel"
+                      required
+                      placeholder="Phone Number * (e.g. 0300 1234567)"
                       value={formData.phone}
                       onChange={handleChange}
                       className="w-full px-5 py-4 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-slate-900 placeholder:text-slate-400"
@@ -287,6 +339,7 @@ const CheckoutPage = () => {
                     <input
                       type="text"
                       name="address"
+                      aria-invalid={!!formErrors.address}
                       placeholder="Street Address *"
                       value={formData.address}
                       onChange={handleChange}
@@ -298,7 +351,10 @@ const CheckoutPage = () => {
                       <input
                         type="text"
                         name="city"
-                        placeholder="City"
+                      aria-invalid={!!formErrors.city}
+                        autoComplete="address-level2"
+                        required
+                        placeholder="City *"
                         value={formData.city}
                         onChange={handleChange}
                         className="w-full px-5 py-4 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 transition-all text-slate-900 placeholder:text-slate-400"
@@ -306,6 +362,7 @@ const CheckoutPage = () => {
                       <input
                         type="text"
                         name="postcode"
+                      aria-invalid={!!formErrors.postcode}
                         placeholder="Postal Code *"
                         value={formData.postcode}
                         onChange={handleChange}
